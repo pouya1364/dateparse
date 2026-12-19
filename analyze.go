@@ -1,0 +1,670 @@
+package dateparse
+
+import (
+	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+type tokenKind uint8
+
+const (
+	tNum   tokenKind = iota // a run of ASCII digits
+	tWord                   // a run of letters
+	tSpace                  // a run of spaces and tabs
+	tSep                    // any other single character
+)
+
+type token struct {
+	kind tokenKind
+	s    string
+}
+
+// tokenize splits s into digit runs, letter runs, space runs and single
+// separator characters. The CJK date markers 年, 月 and 日 are separators.
+func tokenize(s string) []token {
+	var toks []token
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		var kind tokenKind
+		var in func(rune) bool
+		switch {
+		case r >= '0' && r <= '9':
+			kind, in = tNum, func(r rune) bool { return r >= '0' && r <= '9' }
+		case r == ' ' || r == '\t':
+			kind, in = tSpace, func(r rune) bool { return r == ' ' || r == '\t' }
+		case unicode.IsLetter(r) && !isCJKMarker(r):
+			kind, in = tWord, func(r rune) bool { return unicode.IsLetter(r) && !isCJKMarker(r) }
+		default:
+			toks = append(toks, token{tSep, s[i : i+size]})
+			i += size
+			continue
+		}
+		j := i + size
+		for j < len(s) {
+			r, size := utf8.DecodeRuneInString(s[j:])
+			if !in(r) {
+				break
+			}
+			j += size
+		}
+		toks = append(toks, token{kind, s[i:j]})
+		i = j
+	}
+	return toks
+}
+
+func isCJKMarker(r rune) bool { return r == '年' || r == '月' || r == '日' }
+
+var monthNames = map[string]string{
+	"january": "Jan", "february": "Feb", "march": "Mar", "april": "Apr", "may": "May", "june": "Jun",
+	"july": "Jul", "august": "Aug", "september": "Sep", "october": "Oct", "november": "Nov", "december": "Dec",
+}
+
+// month reports whether w names a month, and returns the layout for it and
+// the value Go's parser accepts for it ("Sept" is not one Go knows).
+func month(w string) (layout, value string, ok bool) {
+	lw := strings.ToLower(w)
+	if _, full := monthNames[lw]; full && len(lw) > 3 {
+		return "January", w, true
+	}
+	if lw == "sept" {
+		return "Jan", w[:3], true
+	}
+	for _, abbr := range monthNames {
+		if lw == strings.ToLower(abbr) {
+			return "Jan", w, true
+		}
+	}
+	return "", "", false
+}
+
+var weekdayNames = []string{"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"}
+
+func weekday(w string) (layout string, ok bool) {
+	lw := strings.ToLower(w)
+	for _, d := range weekdayNames {
+		if lw == d {
+			return "Monday", true
+		}
+		if lw == d[:3] {
+			return "Mon", true
+		}
+	}
+	return "", false
+}
+
+// isZoneAbbr reports whether w looks like a time zone abbreviation such as
+// UTC, MST or CEST. Go's parser decides whether it is acceptable.
+func isZoneAbbr(w string) bool {
+	if len(w) < 3 || len(w) > 5 {
+		return false
+	}
+	for i := 0; i < len(w); i++ {
+		if w[i] < 'A' || w[i] > 'Z' {
+			return false
+		}
+	}
+	return w != "AM" && w != "PM"
+}
+
+func isOrdinal(w string) bool {
+	switch strings.ToLower(w) {
+	case "st", "nd", "rd", "th":
+		return true
+	}
+	return false
+}
+
+// analyzer walks the tokens of one input and builds a layout and a cleaned
+// value that time.Parse accepts.
+type analyzer struct {
+	toks          []token
+	i             int
+	opts          options
+	layout, value strings.Builder
+
+	year, month, day, clock, ampm, offset, zone bool
+	ambiguous                                   bool
+}
+
+func (a *analyzer) emit(layout, value string) {
+	a.layout.WriteString(layout)
+	a.value.WriteString(value)
+}
+
+func (a *analyzer) peek(k int) (token, bool) {
+	if a.i+k < len(a.toks) {
+		return a.toks[a.i+k], true
+	}
+	return token{}, false
+}
+
+func (a *analyzer) errorf(format string, args ...any) error {
+	return fmt.Errorf("dateparse: "+format, args...)
+}
+
+func analyze(datestr string, opts options) (result, error) {
+	s := clean(datestr)
+	if s == "" {
+		return result{}, fmt.Errorf("dateparse: empty input")
+	}
+	if isDigits(s) {
+		return digitsOnly(s)
+	}
+	a := &analyzer{toks: tokenize(s), opts: opts}
+	for a.i < len(a.toks) {
+		if err := a.step(); err != nil {
+			return result{}, fmt.Errorf("%w in %q", err, datestr)
+		}
+	}
+	switch {
+	case !a.year:
+		return result{}, fmt.Errorf("dateparse: no year in %q", datestr)
+	case !a.month:
+		return result{}, fmt.Errorf("dateparse: no month in %q", datestr)
+	case a.ampm && !a.clock:
+		return result{}, fmt.Errorf("dateparse: AM/PM without a time in %q", datestr)
+	}
+	// A dropped trailing part, such as the "+03" in "+0300 +03", leaves a space.
+	return result{
+		layout:    strings.TrimRight(a.layout.String(), " \t"),
+		value:     strings.TrimRight(a.value.String(), " \t"),
+		ambiguous: a.ambiguous,
+	}, nil
+}
+
+func (a *analyzer) step() error {
+	t := a.toks[a.i]
+	switch t.kind {
+	case tSpace:
+		a.emit(t.s, t.s)
+		a.i++
+		return nil
+	case tNum:
+		return a.number()
+	case tWord:
+		return a.word()
+	}
+	return a.separator()
+}
+
+func (a *analyzer) word() error {
+	w := a.toks[a.i].s
+	if !a.month {
+		if l, v, ok := month(w); ok {
+			if ok, err := a.dateGroup(); ok || err != nil {
+				return err
+			}
+			a.month = true
+			a.emit(l, v)
+			a.i++
+			return nil
+		}
+	}
+	if l, ok := weekday(w); ok && !a.year && !a.day {
+		a.emit(l, w)
+		a.i++
+		return nil
+	}
+	switch {
+	case strings.EqualFold(w, "at") && a.month && !a.clock:
+		a.emit(w, w) // "September 17, 2012 at 5:00pm"; no layout element starts with "a"
+		a.i++
+		return nil
+	case w == "T" && a.day && !a.clock:
+		a.emit("T", "T")
+		a.i++
+		return nil
+	case w == "Z" && a.clock && !a.offset && !a.zone:
+		a.offset = true
+		a.emit("Z07:00", "Z")
+		a.i++
+		return nil
+	case a.clock && !a.ampm && (strings.EqualFold(w, "am") || strings.EqualFold(w, "pm")):
+		a.ampm = true
+		if w == "am" || w == "pm" {
+			a.emit("pm", w)
+		} else {
+			a.emit("PM", strings.ToUpper(w))
+		}
+		a.i++
+		return nil
+	case (w == "GMT" || w == "UTC") && a.followedByOffset():
+		// time.Parse prefers a zone name over an offset and reads "GMT+0"
+		// as one name, so match these as literal text and let the offset
+		// that follows set the zone.
+		a.zone = true
+		a.emit(w, w)
+		a.i++
+		return nil
+	case isZoneAbbr(w) && !a.zone && (a.clock || a.day):
+		a.zone = true
+		a.emit("MST", w)
+		a.i++
+		return nil
+	}
+	return a.errorf("unexpected %q", w)
+}
+
+func (a *analyzer) followedByOffset() bool {
+	n, ok := a.peek(1)
+	return ok && (n.s == "+" || n.s == "-")
+}
+
+func (a *analyzer) separator() error {
+	s := a.toks[a.i].s
+	switch s {
+	case ",":
+		a.emit(s, s)
+		a.i++
+		return nil
+	case ".":
+		// The dot after an abbreviated month, as in "Oct. 7".
+		if a.i > 0 && a.toks[a.i-1].kind == tWord {
+			a.emit(s, s)
+			a.i++
+			return nil
+		}
+	case "'":
+		// A two-digit year such as '70.
+		if n, ok := a.peek(1); ok && n.kind == tNum && len(n.s) == 2 && !a.year && a.month {
+			a.year = true
+			a.emit("'06", "'"+n.s)
+			a.i += 2
+			return nil
+		}
+	case "+", "-":
+		if a.clock || a.day {
+			return a.offsetOrIgnore()
+		}
+	case ":":
+		// "06/May/2008:08:11:17", the colon between date and time in web
+		// server logs.
+		if a.day && a.year && !a.clock {
+			if n, ok := a.peek(1); ok && n.kind == tNum {
+				a.emit(s, s)
+				a.i++
+				return nil
+			}
+		}
+	}
+	return a.errorf("unexpected %q", s)
+}
+
+// offsetOrIgnore reads a numeric UTC offset such as +0700, +07:00 or -07. A
+// second offset, as in Go's "+0300 +03" output, is a zone name and is dropped.
+func (a *analyzer) offsetOrIgnore() error {
+	sign := a.toks[a.i].s
+	n, ok := a.peek(1)
+	if !ok || n.kind != tNum {
+		return a.errorf("unexpected %q", sign)
+	}
+	var layout, value string
+	consumed := 2
+	switch len(n.s) {
+	case 4:
+		layout, value = "-0700", sign+n.s
+	case 2:
+		layout, value = "-07", sign+n.s
+		if c, ok := a.peek(2); ok && c.s == ":" {
+			if m, ok := a.peek(3); ok && m.kind == tNum && len(m.s) == 2 {
+				layout, value = "-07:00", sign+n.s+":"+m.s
+				consumed = 4
+			}
+		}
+	default:
+		return a.errorf("bad UTC offset %q", sign+n.s)
+	}
+	if !a.offset {
+		a.offset = true
+		a.emit(layout, value)
+	} else if !a.zone {
+		a.zone = true // dropped, see above
+	} else {
+		return a.errorf("unexpected %q", sign+n.s)
+	}
+	a.i += consumed
+	return nil
+}
+
+func (a *analyzer) number() error {
+	n := a.toks[a.i].s
+	next, _ := a.peek(1)
+
+	if next.kind == tSep && next.s == ":" && !a.clock {
+		if ok, err := a.dateGroup(); ok || err != nil {
+			return err
+		}
+		return a.timeOfDay()
+	}
+	if ok, err := a.dateGroup(); ok || err != nil {
+		return err
+	}
+	if next.kind == tSep && isCJKMarker([]rune(next.s)[0]) {
+		return a.cjk()
+	}
+
+	// "171113 14:14:20", a compact yymmdd date before a time (MySQL logs).
+	if len(n) == 6 && !a.year && !a.month && next.kind == tSpace {
+		if after, ok := a.peek(3); ok && after.s == ":" {
+			a.year, a.month, a.day = true, true, true
+			a.emit("060102", n)
+			a.i++
+			return nil
+		}
+	}
+
+	switch {
+	case len(n) == 4 && !a.year:
+		a.year = true
+		a.emit("2006", n)
+	case len(n) <= 2 && !a.day && (a.month || a.monthFollows()):
+		a.day = true
+		a.emit(dayLayout(n), n)
+		if next.kind == tWord && isOrdinal(next.s) {
+			a.i++ // "17th"
+		}
+	case len(n) == 2 && a.month && a.day && !a.year:
+		a.year = true
+		a.emit("06", n)
+	default:
+		return a.errorf("unexpected number %q", n)
+	}
+	a.i++
+	return nil
+}
+
+// monthFollows reports whether the next token after a space names a month,
+// as in "7 Oct 1970".
+func (a *analyzer) monthFollows() bool {
+	sp, ok := a.peek(1)
+	if !ok || sp.kind != tSpace {
+		return false
+	}
+	w, ok := a.peek(2)
+	if !ok || w.kind != tWord {
+		return false
+	}
+	_, _, ok = month(w.s)
+	return ok
+}
+
+func dayLayout(n string) string {
+	if len(n) == 1 {
+		return "2"
+	}
+	return "02"
+}
+
+func monthLayout(n string) string {
+	if len(n) == 1 {
+		return "1"
+	}
+	return "01"
+}
+
+func yearLayout(n string) (string, bool) {
+	switch len(n) {
+	case 4:
+		return "2006", true
+	case 2:
+		return "06", true
+	}
+	return "", false
+}
+
+// timeOfDay reads h:mm[:ss[.fff]] with one or two digits in each field. The
+// fraction may follow a dot, a comma or a colon.
+func (a *analyzer) timeOfDay() error {
+	var parts []string
+	var fracSep string
+	j := a.i
+	for {
+		t := a.toks[j]
+		if t.kind != tNum || len(t.s) > 2 && len(parts) < 3 {
+			return a.errorf("bad time %q", t.s)
+		}
+		parts = append(parts, t.s)
+		if j+2 >= len(a.toks) || a.toks[j+2].kind != tNum {
+			break
+		}
+		sep := a.toks[j+1].s
+		if len(parts) < 3 && sep == ":" {
+			j += 2
+			continue
+		}
+		if len(parts) == 3 && (sep == "." || sep == "," || sep == ":") {
+			fracSep = sep
+			j += 2
+			parts = append(parts, a.toks[j].s)
+			break
+		}
+		break
+	}
+	if len(parts) < 2 {
+		return a.errorf("bad time")
+	}
+	a.clock = true
+	hourLayout := "15"
+	if a.hasAMPMAhead(j + 1) {
+		hourLayout = "3"
+		if len(parts[0]) == 2 {
+			hourLayout = "03"
+		}
+	}
+	layout := hourLayout + ":" + padLayout(parts[1], "4", "04")
+	value := parts[0] + ":" + parts[1]
+	if len(parts) >= 3 {
+		layout += ":" + padLayout(parts[2], "5", "05")
+		value += ":" + parts[2]
+	}
+	if len(parts) == 4 {
+		frac := parts[3]
+		if len(frac) > 9 {
+			return a.errorf("fraction %q has more than 9 digits", frac)
+		}
+		sep := fracSep
+		if sep == ":" {
+			sep = "." // "18:31:59:257", which Go cannot parse as is
+		}
+		layout += sep + strings.Repeat("0", len(frac))
+		value += sep + frac
+	}
+	a.emit(layout, value)
+	a.i = j + 1
+	return nil
+}
+
+func (a *analyzer) hasAMPMAhead(j int) bool {
+	for ; j < len(a.toks) && j <= a.i+12; j++ {
+		if t := a.toks[j]; t.kind == tWord && (strings.EqualFold(t.s, "am") || strings.EqualFold(t.s, "pm")) {
+			return true
+		}
+	}
+	return false
+}
+
+func padLayout(n, short, long string) string {
+	if len(n) == 1 {
+		return short
+	}
+	return long
+}
+
+// cjk reads a date written with the markers 年 (year), 月 (month) and
+// 日 (day), as in 2014年04月08日.
+func (a *analyzer) cjk() error {
+	n, marker := a.toks[a.i].s, a.toks[a.i+1].s
+	switch {
+	case marker == "年" && !a.year && len(n) == 4:
+		a.year = true
+		a.emit("2006年", n+marker)
+	case marker == "月" && !a.month && len(n) <= 2:
+		a.month = true
+		a.emit(monthLayout(n)+marker, n+marker)
+	case marker == "日" && !a.day && len(n) <= 2:
+		a.day = true
+		a.emit(dayLayout(n)+marker, n+marker)
+	default:
+		return a.errorf("unexpected %q", n+marker)
+	}
+	a.i += 2
+	return nil
+}
+
+// dateGroup reads a date written as two or three parts joined by one
+// separator, such as 2014-04-02, 3/31/2014, 07-Feb-2004 or 2014.05. It reports
+// false, without consuming anything, when the tokens at a.i are not one.
+func (a *analyzer) dateGroup() (bool, error) {
+	if a.year || a.month || a.day {
+		return false, nil
+	}
+	var items []token
+	var sep string
+	j := a.i
+	for {
+		t := a.toks[j]
+		if t.kind != tNum && (t.kind != tWord || !isMonth(t.s)) {
+			return false, nil
+		}
+		items = append(items, t)
+		if len(items) == 3 || j+2 >= len(a.toks) {
+			break
+		}
+		s, next := a.toks[j+1], a.toks[j+2]
+		if s.kind != tSep || !strings.Contains("/-.:", s.s) || (sep != "" && s.s != sep) ||
+			(next.kind != tNum && (next.kind != tWord || !isMonth(next.s))) {
+			break
+		}
+		sep = s.s
+		j += 2
+	}
+	if len(items) < 2 {
+		return false, nil
+	}
+	if sep == ":" && len(items[0].s) != 4 && (len(items) < 3 || len(items[2].s) != 4) {
+		return false, nil // a time, not a date such as 04:02:2014
+	}
+
+	roles, err := a.dateRoles(items)
+	if err != nil || roles == nil {
+		return roles != nil, err
+	}
+	for k, it := range items {
+		if k > 0 {
+			a.emit(sep, sep)
+		}
+		l, v := roles[k], it.s
+		if it.kind == tWord {
+			l, v, _ = month(it.s)
+		}
+		a.emit(l, v)
+	}
+	a.i = j + 1
+	if t, ok := a.peek(0); ok && t.kind == tWord && isOrdinal(t.s) && a.day {
+		a.i++
+	}
+	return true, nil
+}
+
+func isMonth(w string) bool {
+	_, _, ok := month(w)
+	return ok
+}
+
+// dateRoles returns the layout element for each item of a date group, or nil
+// if the items do not form a date.
+func (a *analyzer) dateRoles(items []token) ([]string, error) {
+	roles := make([]string, len(items))
+	monthAt := -1
+	for k, it := range items {
+		if it.kind == tWord {
+			if monthAt >= 0 {
+				return nil, nil
+			}
+			monthAt = k
+		}
+	}
+
+	if monthAt >= 0 {
+		// One month name and one or two numbers: four digits is the year, and
+		// of the others the first is the day and a later one a 2-digit year.
+		a.month = true
+		for k, it := range items {
+			switch {
+			case k == monthAt:
+			case len(it.s) == 4 && !a.year:
+				a.year = true
+				roles[k] = "2006"
+			case len(it.s) <= 2 && !a.day:
+				a.day = true
+				roles[k] = dayLayout(it.s)
+			case len(it.s) == 2 && !a.year:
+				a.year = true
+				roles[k] = "06"
+			default:
+				return nil, a.errorf("unexpected number %q", it.s)
+			}
+		}
+		return roles, nil
+	}
+
+	first, second := items[0].s, items[1].s
+	if len(first) == 4 {
+		// Year first: 2014-04-02, 2014/4/2, 2014.05.
+		if len(second) > 2 || len(items) == 3 && len(items[2].s) > 2 {
+			return nil, a.errorf("bad date")
+		}
+		a.year, a.month = true, true
+		roles[0], roles[1] = "2006", monthLayout(second)
+		if len(items) == 3 {
+			a.day = true
+			roles[2] = dayLayout(items[2].s)
+		}
+		return roles, nil
+	}
+	if len(items) != 3 || len(first) > 2 || len(second) > 2 {
+		return nil, nil
+	}
+	yl, ok := yearLayout(items[2].s)
+	if !ok {
+		return nil, a.errorf("bad year %q", items[2].s)
+	}
+	monthFirst, err := a.monthFirst(atoi(first), atoi(second))
+	if err != nil {
+		return nil, err
+	}
+	a.year, a.month, a.day = true, true, true
+	roles[2] = yl
+	if monthFirst {
+		roles[0], roles[1] = monthLayout(first), dayLayout(second)
+	} else {
+		roles[0], roles[1] = dayLayout(first), monthLayout(second)
+	}
+	return roles, nil
+}
+
+// monthFirst decides whether a numeric date x/y/year has the month first. A
+// part above 12 can only be the day; otherwise the preference decides.
+func (a *analyzer) monthFirst(x, y int) (bool, error) {
+	switch {
+	case x > 12 && y > 12:
+		return false, a.errorf("no month in %d/%d", x, y)
+	case x > 12:
+		return false, nil
+	case y > 12:
+		return true, nil
+	}
+	a.ambiguous = true
+	return a.opts.preferMonthFirst, nil
+}
+
+func atoi(s string) int {
+	n := 0
+	for i := 0; i < len(s); i++ {
+		n = n*10 + int(s[i]-'0')
+	}
+	return n
+}
