@@ -100,9 +100,15 @@ func ParseStrict(datestr string, opts ...ParserOption) (time.Time, error) {
 	return r.parse(nil)
 }
 
-// ParseFormat returns a Go time layout for datestr, for use with time.Parse
-// on more strings in the same format. Unix timestamps have no layout and
-// return an error.
+// ParseFormat returns a Go time layout for datestr. Unix timestamps have no
+// layout and return an error.
+//
+// The layout can be used with time.Parse on more strings in the same format,
+// unless the format has parts that Go layouts cannot express. Those are
+// normalized before parsing, so time.Parse rejects the original string: day
+// ordinals ("17th"), "Sept" and "Thurs", one-digit offsets ("UTC+5"),
+// a lowercase "z", mixed-case "Pm", a colon before fractional seconds,
+// comments in parentheses and surrounding space. Use ParseAny for these.
 func ParseFormat(datestr string, opts ...ParserOption) (string, error) {
 	r, err := analyze(datestr, newOptions(opts))
 	if err != nil {

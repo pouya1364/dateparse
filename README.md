@@ -66,7 +66,12 @@ timestamps. See [compat_test.go](compat_test.go) for the full list.
   ([#158](https://github.com/araddon/dateparse/issues/158)).
 - **JavaScript dates with `GMT+0000` parse**
   ([#157](https://github.com/araddon/dateparse/issues/157)).
-- **Leading and trailing whitespace is ignored.**
+- **Leading and trailing whitespace is ignored**, and no-break spaces count as
+  spaces.
+- **An hour can stand alone.** `2014-04-02 5PM` is 17:00; upstream returns
+  12:00:05.
+- **A bare `-15` after a date is an error.** In `2014-04-02-15` it could be an
+  hour or a UTC offset. `2014-04-02-05:00` is read as an offset.
 - **`ParseFormat` returns `Z07:00` for a trailing `Z`**, which formats
   non-UTC times correctly, where upstream returns a literal `Z`. It returns an
   error for Unix timestamps, which have no layout.
