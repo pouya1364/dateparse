@@ -49,6 +49,9 @@ func RetryAmbiguousDateWithSwap(retryAmbiguousDateWithSwap bool) ParserOption {
 }
 
 func newOptions(opts []ParserOption) options {
+	if len(opts) == 0 {
+		return options{preferMonthFirst: true} // o below is heap allocated
+	}
 	o := options{preferMonthFirst: true}
 	for _, opt := range opts {
 		opt(&o)

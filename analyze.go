@@ -3,6 +3,7 @@ package dateparse
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -21,10 +22,9 @@ type token struct {
 	s    string
 }
 
-// tokenize splits s into digit runs, letter runs, space runs and single
+// tokenize appends the tokens of s to toks. It splits s into digit runs, letter runs, space runs and single
 // separator characters. The CJK date markers 年, 月 and 日 are separators.
-func tokenize(s string) []token {
-	var toks []token
+func tokenize(toks []token, s string) []token {
 	for i := 0; i < len(s); {
 		r, size := utf8.DecodeRuneInString(s[i:])
 		var kind tokenKind
@@ -75,24 +75,23 @@ func isAMPMWithZone(w string) bool {
 
 func isCJKMarker(r rune) bool { return r == '年' || r == '月' || r == '日' }
 
-var monthNames = map[string]string{
-	"january": "Jan", "february": "Feb", "march": "Mar", "april": "Apr", "may": "May", "june": "Jun",
-	"july": "Jul", "august": "Aug", "september": "Sep", "october": "Oct", "november": "Nov", "december": "Dec",
+var monthNames = []string{
+	"january", "february", "march", "april", "may", "june",
+	"july", "august", "september", "october", "november", "december",
 }
 
 // month reports whether w names a month, and returns the layout for it and
 // the value Go's parser accepts for it ("Sept" is not one Go knows).
 func month(w string) (layout, value string, ok bool) {
-	lw := strings.ToLower(w)
-	if _, full := monthNames[lw]; full && len(lw) > 3 {
-		return "January", w, true
-	}
-	if lw == "sept" {
+	if equalFold(w, "sept") {
 		return "Jan", w[:3], true
 	}
-	for _, abbr := range monthNames {
-		if lw == strings.ToLower(abbr) {
+	for _, m := range monthNames {
+		if equalFold(w, m[:3]) {
 			return "Jan", w, true
+		}
+		if equalFold(w, m) {
+			return "January", w, true
 		}
 	}
 	return "", "", false
@@ -103,20 +102,38 @@ var weekdayNames = []string{"monday", "tuesday", "wednesday", "thursday", "frida
 // weekday reports whether w names a weekday, and returns the layout for it and
 // the value Go's parser accepts for it ("Thurs" is not one Go knows).
 func weekday(w string) (layout, value string, ok bool) {
-	lw := strings.ToLower(w)
-	switch lw {
-	case "tues", "weds", "thur", "thurs":
-		return "Mon", w[:3], true
-	}
 	for _, d := range weekdayNames {
-		if lw == d {
+		if equalFold(w, d) {
 			return "Monday", w, true
 		}
-		if lw == d[:3] {
+		if equalFold(w, d[:3]) {
 			return "Mon", w, true
 		}
 	}
+	for _, d := range []string{"tues", "weds", "thur", "thurs"} {
+		if equalFold(w, d) {
+			return "Mon", w[:3], true
+		}
+	}
 	return "", "", false
+}
+
+// equalFold reports whether w is lower, which is lowercase ASCII, ignoring
+// ASCII case.
+func equalFold(w, lower string) bool {
+	if len(w) != len(lower) {
+		return false
+	}
+	for i := 0; i < len(w); i++ {
+		c := w[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lower[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // isZoneAbbr reports whether w looks like a time zone abbreviation such as
@@ -147,15 +164,18 @@ type analyzer struct {
 	toks          []token
 	i             int
 	opts          options
-	layout, value strings.Builder
+	layout, value []byte
 
 	year, month, day, clock, ampm, offset, zone bool
 	ambiguous                                   bool
 }
 
+// analyzers reuses the buffers of finished analyzers.
+var analyzers = sync.Pool{New: func() any { return new(analyzer) }}
+
 func (a *analyzer) emit(layout, value string) {
-	a.layout.WriteString(layout)
-	a.value.WriteString(value)
+	a.layout = append(a.layout, layout...)
+	a.value = append(a.value, value...)
 }
 
 func (a *analyzer) peek(k int) (token, bool) {
@@ -177,7 +197,9 @@ func analyze(datestr string, opts options) (result, error) {
 	if isDigits(s) {
 		return digitsOnly(s)
 	}
-	a := &analyzer{toks: tokenize(s), opts: opts}
+	a := analyzers.Get().(*analyzer)
+	defer analyzers.Put(a)
+	*a = analyzer{toks: tokenize(a.toks[:0], s), opts: opts, layout: a.layout[:0], value: a.value[:0]}
 	for a.i < len(a.toks) {
 		if err := a.step(); err != nil {
 			return result{}, fmt.Errorf("%w in %q", err, datestr)
@@ -192,11 +214,11 @@ func analyze(datestr string, opts options) (result, error) {
 		return result{}, fmt.Errorf("dateparse: AM/PM without a time in %q", datestr)
 	}
 	// A dropped trailing part, such as the "+03" in "+0300 +03", leaves a space.
-	return result{
-		layout:    strings.TrimRightFunc(a.layout.String(), isSpace),
-		value:     strings.TrimRightFunc(a.value.String(), isSpace),
-		ambiguous: a.ambiguous,
-	}, nil
+	r := result{layout: strings.TrimRightFunc(string(a.layout), isSpace), value: s, ambiguous: a.ambiguous}
+	if string(a.value) != s {
+		r.value = strings.TrimRightFunc(string(a.value), isSpace)
+	}
+	return r, nil
 }
 
 func (a *analyzer) step() error {
@@ -475,7 +497,8 @@ func yearLayout(n string) (string, bool) {
 // timeOfDay reads h:mm[:ss[.fff]] with one or two digits in each field. The
 // fraction may follow a dot, a comma or a colon.
 func (a *analyzer) timeOfDay() error {
-	var parts []string
+	var buf [4]string
+	parts := buf[:0]
 	var fracSep string
 	j := a.i
 	for {
@@ -511,11 +534,12 @@ func (a *analyzer) timeOfDay() error {
 			hourLayout = "03"
 		}
 	}
-	layout := hourLayout + ":" + padLayout(parts[1], "4", "04")
-	value := parts[0] + ":" + parts[1]
+	a.emit(hourLayout, parts[0])
+	a.emit(":", ":")
+	a.emit(padLayout(parts[1], "4", "04"), parts[1])
 	if len(parts) >= 3 {
-		layout += ":" + padLayout(parts[2], "5", "05")
-		value += ":" + parts[2]
+		a.emit(":", ":")
+		a.emit(padLayout(parts[2], "5", "05"), parts[2])
 	}
 	if len(parts) == 4 {
 		frac := parts[3]
@@ -526,10 +550,9 @@ func (a *analyzer) timeOfDay() error {
 		if sep == ":" {
 			sep = "." // "18:31:59:257", which Go cannot parse as is
 		}
-		layout += sep + strings.Repeat("0", len(frac))
-		value += sep + frac
+		a.emit(sep, sep)
+		a.emit("000000000"[:len(frac)], frac)
 	}
-	a.emit(layout, value)
 	a.i = j + 1
 	return nil
 }
@@ -578,7 +601,8 @@ func (a *analyzer) dateGroup() (bool, error) {
 	if a.year || a.month || a.day {
 		return false, nil
 	}
-	var items []token
+	var buf [3]token
+	items := buf[:0]
 	var sep string
 	j := a.i
 	for {
@@ -605,9 +629,9 @@ func (a *analyzer) dateGroup() (bool, error) {
 		return false, nil // a time, not a date such as 04:02:2014
 	}
 
-	roles, err := a.dateRoles(items)
-	if err != nil || roles == nil {
-		return roles != nil, err
+	roles, ok, err := a.dateRoles(items)
+	if err != nil || !ok {
+		return false, err
 	}
 	for k, it := range items {
 		if k > 0 {
@@ -631,15 +655,14 @@ func isMonth(w string) bool {
 	return ok
 }
 
-// dateRoles returns the layout element for each item of a date group, or nil
+// dateRoles returns the layout element for each item of a date group, or false
 // if the items do not form a date.
-func (a *analyzer) dateRoles(items []token) ([]string, error) {
-	roles := make([]string, len(items))
+func (a *analyzer) dateRoles(items []token) (roles [3]string, ok bool, err error) {
 	monthAt := -1
 	for k, it := range items {
 		if it.kind == tWord {
 			if monthAt >= 0 {
-				return nil, nil
+				return roles, false, nil
 			}
 			monthAt = k
 		}
@@ -662,17 +685,17 @@ func (a *analyzer) dateRoles(items []token) ([]string, error) {
 				a.year = true
 				roles[k] = "06"
 			default:
-				return nil, a.errorf("unexpected number %q", it.s)
+				return roles, false, a.errorf("unexpected number %q", it.s)
 			}
 		}
-		return roles, nil
+		return roles, true, nil
 	}
 
 	first, second := items[0].s, items[1].s
 	if len(first) == 4 {
 		// Year first: 2014-04-02, 2014/4/2, 2014.05.
 		if len(second) > 2 || len(items) == 3 && len(items[2].s) > 2 {
-			return nil, a.errorf("bad date")
+			return roles, false, a.errorf("bad date")
 		}
 		a.year, a.month = true, true
 		roles[0], roles[1] = "2006", monthLayout(second)
@@ -680,18 +703,18 @@ func (a *analyzer) dateRoles(items []token) ([]string, error) {
 			a.day = true
 			roles[2] = dayLayout(items[2].s)
 		}
-		return roles, nil
+		return roles, true, nil
 	}
 	if len(items) != 3 || len(first) > 2 || len(second) > 2 {
-		return nil, nil
+		return roles, false, nil
 	}
 	yl, ok := yearLayout(items[2].s)
 	if !ok {
-		return nil, a.errorf("bad year %q", items[2].s)
+		return roles, false, a.errorf("bad year %q", items[2].s)
 	}
 	monthFirst, err := a.monthFirst(atoi(first), atoi(second))
 	if err != nil {
-		return nil, err
+		return roles, false, err
 	}
 	a.year, a.month, a.day = true, true, true
 	roles[2] = yl
@@ -700,7 +723,7 @@ func (a *analyzer) dateRoles(items []token) ([]string, error) {
 	} else {
 		roles[0], roles[1] = dayLayout(first), monthLayout(second)
 	}
-	return roles, nil
+	return roles, true, nil
 }
 
 // monthFirst decides whether a numeric date x/y/year has the month first. A
