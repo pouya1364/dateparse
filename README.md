@@ -56,35 +56,72 @@ Formats covered include RFC 3339/ISO 8601, RFC 1123/822/850, ANSIC, Unix
 "September 17th, 2012 at 5:00pm", Chinese `2014年04月08日`, and Unix
 timestamps. See [compat_test.go](compat_test.go) for the full list.
 
+## Switching from araddon/dateparse
+
+Change the import path. The function names, signatures and options are the same.
+
+```diff
+-import "github.com/araddon/dateparse"
++import "github.com/pouya1364/dateparse"
+```
+
+To try it without changing any code, or if one of your dependencies imports
+araddon/dateparse, add a `replace` to your main module's `go.mod` and run
+`go mod tidy`:
+
+```
+replace github.com/araddon/dateparse => github.com/pouya1364/dateparse v0.3.0
+```
+
+Before you switch, check the differences below. If you store or compare parsed
+dates, some values will change.
+
 ## Differences from araddon/dateparse
 
-- **Dates that can only be read one way parse.** `13/02/2014` and
-  `29-06-2016` are 13 February and 29 June, not an error.
-  `RetryAmbiguousDateWithSwap` is kept for compatibility but does nothing.
-- **An offset after `UTC` counts.** `5:00pm UTC-05` is 22:00 UTC; upstream
-  ignores the offset and returns 17:00 UTC
-  ([#158](https://github.com/araddon/dateparse/issues/158)).
-- **JavaScript dates with `GMT+0000` parse**
-  ([#157](https://github.com/araddon/dateparse/issues/157)).
-- **Leading and trailing whitespace is ignored**, and no-break spaces count as
-  spaces.
-- **An hour can stand alone.** `2014-04-02 5PM` is 17:00; upstream returns
-  12:00:05.
-- **A bare `-15` after a date is an error.** In `2014-04-02-15` it could be an
-  hour or a UTC offset. `2014-04-02-05:00` is read as an offset.
-- **`ParseFormat` returns `Z07:00` for a trailing `Z`**, which formats
-  non-UTC times correctly, where upstream returns a literal `Z`. It returns an
-  error for Unix timestamps, which have no layout.
+Compared with its latest commit, `6b43995` from April 2021.
 
-Also fixed from upstream's open issues: `13-02-2015`
-([#155](https://github.com/araddon/dateparse/issues/155)), `31-Oct-22`
-([#152](https://github.com/araddon/dateparse/issues/152)) and
-`01-02-2006 15:04:05`
-([#166](https://github.com/araddon/dateparse/issues/166)).
+**Upstream returns the wrong time, without an error:**
 
-Not supported: Unix timestamps of fewer than 10 digits. An 8-digit number is
-read as `yyyymmdd`
-([#153](https://github.com/araddon/dateparse/issues/153)).
+| Input | araddon/dateparse | This package |
+|---|---|---|
+| `2014-04-02 5PM` | 12:00:05 | 17:00:00 |
+| `2014-04-02 05:30:15 PM -0500` | 17:30:05 UTC | 17:30:15 -05:00 |
+| `2014-04-02 10:00:00 UTC+5` | 10:00:05 UTC | 10:00:00 +05:00 |
+| `2014-04-02 10:00:00 UTC-05` | 10:00:00 UTC | 10:00:00 -05:00 |
+
+**Upstream returns an error, this package parses:**
+
+- dates that can only be day first: `13/02/2014`, `24.12.2026`, `13-02-2015`
+- a comma before the time: `4/2/2014, 5:00 PM`
+- JavaScript dates: `Thu Jan 28 2021 15:28:21 GMT+0000 (Coordinated Universal Time)`
+- a month and year: `Apr 2014`
+- leading and trailing spaces, and no-break spaces
+- `ParseStrict` with a month name, such as `31-Oct-22`
+
+**Upstream parses, this package returns an error:**
+
+- `2014-04-02-15`: the `15` could be an hour or a UTC offset.
+  `2014-04-02-05:00` is read as an offset.
+- `2014-04-02 17:30 PM`: 17:30 is not a 12-hour time
+- `1/1/1`: a one-digit year
+- fractions of a second with more than 9 digits, which upstream cuts off
+- `ParseIn` with a nil location, which upstream treats as UTC
+
+**Other changes:**
+
+- `ParseFormat` returns `Z07:00` for a trailing `Z`, which also formats times
+  outside UTC correctly. It returns an error for Unix timestamps, which have no
+  layout.
+- `RetryAmbiguousDateWithSwap` is accepted but does nothing, because dates that
+  can only be read one way always parse.
+- Error messages differ. `errors.Is(err, dateparse.ErrAmbiguousMMDD)` still
+  works.
+
+**Speed:** parsing five typical dates takes 2.1 µs, compared with 1.3 µs
+upstream. It uses 6 allocations and 136 bytes, compared with 16 and 1,528.
+
+Not supported: Unix timestamps with fewer than 10 digits. An 8-digit number is
+read as `yyyymmdd`.
 
 ## Credits
 
