@@ -12,7 +12,7 @@ type tokenKind uint8
 const (
 	tNum   tokenKind = iota // a run of ASCII digits
 	tWord                   // a run of letters
-	tSpace                  // a run of spaces and tabs
+	tSpace                  // a run of spaces, including no-break spaces, and tabs
 	tSep                    // any other single character
 )
 
@@ -32,8 +32,8 @@ func tokenize(s string) []token {
 		switch {
 		case r >= '0' && r <= '9':
 			kind, in = tNum, func(r rune) bool { return r >= '0' && r <= '9' }
-		case r == ' ' || r == '\t':
-			kind, in = tSpace, func(r rune) bool { return r == ' ' || r == '\t' }
+		case isSpace(r):
+			kind, in = tSpace, isSpace
 		case unicode.IsLetter(r) && !isCJKMarker(r):
 			kind, in = tWord, func(r rune) bool { return unicode.IsLetter(r) && !isCJKMarker(r) }
 		default:
@@ -49,10 +49,28 @@ func tokenize(s string) []token {
 			}
 			j += size
 		}
-		toks = append(toks, token{kind, s[i:j]})
+		if w := s[i:j]; kind == tWord && isAMPMWithZone(w) {
+			toks = append(toks, token{tWord, w[:2]}, token{tWord, w[2:]})
+		} else {
+			toks = append(toks, token{kind, w})
+		}
 		i = j
 	}
 	return toks
+}
+
+func isSpace(r rune) bool { return r == '\t' || unicode.Is(unicode.Zs, r) }
+
+func isAMPM(w string) bool { return strings.EqualFold(w, "am") || strings.EqualFold(w, "pm") }
+
+// isAMPMWithZone reports whether w is AM or PM run together with a UTC zone,
+// as in "5:30PMZ". Other letters may be a zone of their own, such as AMT.
+func isAMPMWithZone(w string) bool {
+	if len(w) < 3 || !isAMPM(w[:2]) {
+		return false
+	}
+	z := w[2:]
+	return z == "Z" || z == "z" || z == "UTC" || z == "GMT"
 }
 
 func isCJKMarker(r rune) bool { return r == '年' || r == '月' || r == '日' }
@@ -82,17 +100,23 @@ func month(w string) (layout, value string, ok bool) {
 
 var weekdayNames = []string{"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"}
 
-func weekday(w string) (layout string, ok bool) {
+// weekday reports whether w names a weekday, and returns the layout for it and
+// the value Go's parser accepts for it ("Thurs" is not one Go knows).
+func weekday(w string) (layout, value string, ok bool) {
 	lw := strings.ToLower(w)
+	switch lw {
+	case "tues", "weds", "thur", "thurs":
+		return "Mon", w[:3], true
+	}
 	for _, d := range weekdayNames {
 		if lw == d {
-			return "Monday", true
+			return "Monday", w, true
 		}
 		if lw == d[:3] {
-			return "Mon", true
+			return "Mon", w, true
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 // isZoneAbbr reports whether w looks like a time zone abbreviation such as
@@ -169,8 +193,8 @@ func analyze(datestr string, opts options) (result, error) {
 	}
 	// A dropped trailing part, such as the "+03" in "+0300 +03", leaves a space.
 	return result{
-		layout:    strings.TrimRight(a.layout.String(), " \t"),
-		value:     strings.TrimRight(a.value.String(), " \t"),
+		layout:    strings.TrimRightFunc(a.layout.String(), isSpace),
+		value:     strings.TrimRightFunc(a.value.String(), isSpace),
 		ambiguous: a.ambiguous,
 	}, nil
 }
@@ -203,8 +227,8 @@ func (a *analyzer) word() error {
 			return nil
 		}
 	}
-	if l, ok := weekday(w); ok && !a.year && !a.day {
-		a.emit(l, w)
+	if l, v, ok := weekday(w); ok && !a.year && !a.day {
+		a.emit(l, v)
 		a.i++
 		return nil
 	}
@@ -213,16 +237,16 @@ func (a *analyzer) word() error {
 		a.emit(w, w) // "September 17, 2012 at 5:00pm"; no layout element starts with "a"
 		a.i++
 		return nil
-	case w == "T" && a.day && !a.clock:
-		a.emit("T", "T")
+	case (w == "T" || w == "t") && a.day && !a.clock:
+		a.emit(w, w)
 		a.i++
 		return nil
-	case w == "Z" && a.clock && !a.offset && !a.zone:
+	case (w == "Z" || w == "z") && a.clock && !a.offset && !a.zone:
 		a.offset = true
 		a.emit("Z07:00", "Z")
 		a.i++
 		return nil
-	case a.clock && !a.ampm && (strings.EqualFold(w, "am") || strings.EqualFold(w, "pm")):
+	case a.clock && !a.ampm && isAMPM(w):
 		a.ampm = true
 		if w == "am" || w == "pm" {
 			a.emit("pm", w)
@@ -293,29 +317,42 @@ func (a *analyzer) separator() error {
 	return a.errorf("unexpected %q", s)
 }
 
-// offsetOrIgnore reads a numeric UTC offset such as +0700, +07:00 or -07. A
-// second offset, as in Go's "+0300 +03" output, is a zone name and is dropped.
+// offsetOrIgnore reads a numeric UTC offset such as +0700, +07:00 or -07, or
+// +7 after UTC or GMT. A second offset, as in Go's "+0300 +03" output, is a
+// zone name and is dropped.
 func (a *analyzer) offsetOrIgnore() error {
 	sign := a.toks[a.i].s
 	n, ok := a.peek(1)
 	if !ok || n.kind != tNum {
 		return a.errorf("unexpected %q", sign)
 	}
+	var prev token
+	if a.i > 0 {
+		prev = a.toks[a.i-1]
+	}
+	digits := n.s
+	if len(digits) == 1 && (prev.s == "UTC" || prev.s == "GMT") {
+		digits = "0" + digits
+	}
 	var layout, value string
 	consumed := 2
-	switch len(n.s) {
+	switch len(digits) {
 	case 4:
-		layout, value = "-0700", sign+n.s
+		layout, value = "-0700", sign+digits
 	case 2:
-		layout, value = "-07", sign+n.s
+		layout, value = "-07", sign+digits
 		if c, ok := a.peek(2); ok && c.s == ":" {
 			if m, ok := a.peek(3); ok && m.kind == tNum && len(m.s) == 2 {
-				layout, value = "-07:00", sign+n.s+":"+m.s
+				layout, value = "-07:00", sign+digits+":"+m.s
 				consumed = 4
 			}
 		}
 	default:
 		return a.errorf("bad UTC offset %q", sign+n.s)
+	}
+	if !a.clock && sign == "-" && prev.kind == tNum && consumed == 2 {
+		// In "2014-04-02-15" the 15 could as well be the hour.
+		return a.errorf("ambiguous %q after a date", sign+n.s)
 	}
 	if !a.offset {
 		a.offset = true
@@ -333,6 +370,16 @@ func (a *analyzer) number() error {
 	n := a.toks[a.i].s
 	next, _ := a.peek(1)
 
+	if !a.clock && len(n) <= 2 && a.ampmFollows() {
+		a.clock = true
+		layout := "3"
+		if len(n) == 2 {
+			layout = "03"
+		}
+		a.emit(layout, n) // "5PM", an hour without minutes
+		a.i++
+		return nil
+	}
 	if next.kind == tSep && next.s == ":" && !a.clock {
 		if ok, err := a.dateGroup(); ok || err != nil {
 			return err
@@ -374,6 +421,16 @@ func (a *analyzer) number() error {
 	}
 	a.i++
 	return nil
+}
+
+// ampmFollows reports whether the next token, after an optional space, is AM
+// or PM.
+func (a *analyzer) ampmFollows() bool {
+	t, ok := a.peek(1)
+	if ok && t.kind == tSpace {
+		t, ok = a.peek(2)
+	}
+	return ok && t.kind == tWord && isAMPM(t.s)
 }
 
 // monthFollows reports whether the next token after a space names a month,
@@ -479,7 +536,7 @@ func (a *analyzer) timeOfDay() error {
 
 func (a *analyzer) hasAMPMAhead(j int) bool {
 	for ; j < len(a.toks) && j <= a.i+12; j++ {
-		if t := a.toks[j]; t.kind == tWord && (strings.EqualFold(t.s, "am") || strings.EqualFold(t.s, "pm")) {
+		if t := a.toks[j]; t.kind == tWord && isAMPM(t.s) {
 			return true
 		}
 	}

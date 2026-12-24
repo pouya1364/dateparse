@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `5:30 PMZ` was read as 05:30, with `PMZ` taken for a time zone.
+- `2014-04-02-15` was read as midnight at UTC-15. It is now an error, because
+  the `15` could also be the hour.
+- The `ParseFormat` documentation now lists the formats whose layout cannot
+  parse the original string.
+
+### Added
+
+- Hours without minutes (`5PM`), one-digit offsets after UTC or GMT (`UTC+5`),
+  `Tues`, `Weds`, `Thur` and `Thurs`, lowercase `t` and `z`, and no-break
+  spaces.
+
 ## [0.1.0] - 2026-12-19
 
 ### Added
