@@ -73,6 +73,9 @@ araddon/dateparse, add a `replace` to your main module's `go.mod` and run
 replace github.com/araddon/dateparse => github.com/pouya1364/dateparse v0.3.0
 ```
 
+The `replace` applies to the whole build, so every dependency that imports
+araddon/dateparse switches too.
+
 Before you switch, check the differences below. If you store or compare parsed
 dates, some values will change.
 
