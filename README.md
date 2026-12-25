@@ -44,6 +44,9 @@ layout, err := dateparse.ParseFormat("2013-02-01 00:00:00") // "2006-01-02 15:04
 | `ParseIn(s, loc)` | `loc` |
 | `ParseLocal` | `time.Local` |
 
+A date with no year, such as syslog's `Jan 20 21:17:01`, is in year 0, as
+with `time.Parse`.
+
 The parser works out a Go layout for the input and hands it to `time.Parse` or
 `time.ParseInLocation`. So zone abbreviations such as `MST` follow the time
 package's rules: they are looked up in `time.Local` (or `loc`) and become a
@@ -111,8 +114,7 @@ Compared with its latest commit, `6b43995` from April 2021.
   `2014-04-02-05:00` is read as an offset.
 - `2014-04-02 17:30 PM`: 17:30 is not a 12-hour time
 - `1/1/1`: a one-digit year
-- dates with no year, such as syslog's `Jan 20 21:17:01`, which upstream
-  returns in year 0
+- a numeric month and day with no year, such as `4/2`
 - fractions of a second with more than 9 digits, which upstream cuts off
 - `ParseIn` with a nil location, which upstream treats as UTC
 

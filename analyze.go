@@ -209,7 +209,8 @@ func analyze(datestr string, opts options) (result, error) {
 		}
 	}
 	switch {
-	case !a.year:
+	case !a.year && !(a.month && a.day):
+		// Like upstream and time.Parse, "Jan 20 21:17:01" is in year 0.
 		return result{}, fmt.Errorf("dateparse: no year in %q", datestr)
 	case !a.month:
 		return result{}, fmt.Errorf("dateparse: no month in %q", datestr)
