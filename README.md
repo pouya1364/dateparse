@@ -91,6 +91,7 @@ Compared with its latest commit, `6b43995` from April 2021.
 | `2014-04-02 05:30:15 PM -0500` | 17:30:05 UTC | 17:30:15 -05:00 |
 | `2014-04-02 10:00:00 UTC+5` | 10:00:05 UTC | 10:00:00 +05:00 |
 | `2014-04-02 10:00:00 UTC-05` | 10:00:00 UTC | 10:00:00 -05:00 |
+| `Miami, Florida` | 0000-01-01 00:00:00 UTC | error |
 
 **Upstream returns an error, this package parses:**
 
@@ -98,6 +99,9 @@ Compared with its latest commit, `6b43995` from April 2021.
 - a comma before the time: `4/2/2014, 5:00 PM`
 - JavaScript dates: `Thu Jan 28 2021 15:28:21 GMT+0000 (Coordinated Universal Time)`
 - a month and year: `Apr 2014`
+- a compact date before a time: `20140601 10:11:12`
+- compact timestamps with fractional seconds: `20140722105203.364`
+- Unix seconds with a fraction: `1573583039.370`
 - leading and trailing spaces, and no-break spaces
 - `ParseStrict` with a month name, such as `31-Oct-22`
 
@@ -107,6 +111,8 @@ Compared with its latest commit, `6b43995` from April 2021.
   `2014-04-02-05:00` is read as an offset.
 - `2014-04-02 17:30 PM`: 17:30 is not a 12-hour time
 - `1/1/1`: a one-digit year
+- dates with no year, such as syslog's `Jan 20 21:17:01`, which upstream
+  returns in year 0
 - fractions of a second with more than 9 digits, which upstream cuts off
 - `ParseIn` with a nil location, which upstream treats as UTC
 

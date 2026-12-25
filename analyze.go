@@ -197,6 +197,9 @@ func analyze(datestr string, opts options) (result, error) {
 	if isDigits(s) {
 		return digitsOnly(s)
 	}
+	if r, ok := unixFraction(s); ok {
+		return r, nil
+	}
 	a := analyzers.Get().(*analyzer)
 	defer analyzers.Put(a)
 	*a = analyzer{toks: tokenize(a.toks[:0], s), opts: opts, layout: a.layout[:0], value: a.value[:0]}
@@ -415,12 +418,23 @@ func (a *analyzer) number() error {
 		return a.cjk()
 	}
 
-	// "171113 14:14:20", a compact yymmdd date before a time (MySQL logs).
-	if len(n) == 6 && !a.year && !a.month && next.kind == tSpace {
+	// "171113 14:14:20" or "20140601 10:11:12", a compact date before a
+	// time (MySQL logs).
+	if (len(n) == 6 || len(n) == 8) && !a.year && !a.month && next.kind == tSpace {
 		if after, ok := a.peek(3); ok && after.s == ":" {
 			a.year, a.month, a.day = true, true, true
-			a.emit("060102", n)
+			a.emit("20060102"[8-len(n):], n)
 			a.i++
+			return nil
+		}
+	}
+
+	// "20140722105203.364", yyyymmddhhmmss with fractional seconds.
+	if len(n) == 14 && a.i == 0 && next.s == "." {
+		if frac, ok := a.peek(2); ok && frac.kind == tNum && len(frac.s) <= 9 && a.i+3 == len(a.toks) {
+			a.year, a.month, a.day, a.clock = true, true, true, true
+			a.emit("20060102150405."+strings.Repeat("0", len(frac.s)), n+"."+frac.s)
+			a.i += 3
 			return nil
 		}
 	}

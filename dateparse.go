@@ -197,6 +197,16 @@ func digitsOnly(s string) (result, error) {
 	return result{unix: true, unixTime: t}, nil
 }
 
+// unixFraction parses Unix seconds with a fraction, such as "1573583039.370".
+func unixFraction(s string) (result, bool) {
+	if len(s) < 12 || len(s) > 20 || s[10] != '.' || !isDigits(s[:10]) || !isDigits(s[11:]) {
+		return result{}, false
+	}
+	sec, _ := strconv.ParseInt(s[:10], 10, 64)
+	ns, _ := strconv.ParseInt((s[11:] + "00000000")[:9], 10, 64)
+	return result{unix: true, unixTime: time.Unix(sec, ns)}, true
+}
+
 func isDigits(s string) bool {
 	if s == "" {
 		return false

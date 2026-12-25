@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Compact dates before a time (`20140601 10:11:12`), compact timestamps with
+  fractional seconds (`20140722105203.364`) and Unix seconds with a fraction
+  (`1573583039.370`).
+
 ## [0.3.0] - 2026-12-24
 
 ### Changed
