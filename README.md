@@ -9,8 +9,15 @@ dependencies.
 It is a drop-in replacement for
 [araddon/dateparse](https://github.com/araddon/dateparse), which has had no
 release since 2021. The API is the same, so switching means changing the import
-path. It passes araddon/dateparse's own test cases, and it fixes bugs that are
-still open in that project.
+path.
+
+**Why switch?** araddon/dateparse can return the wrong time without an error. It
+reads `2014-04-02 5PM` as 12:00:05; this package returns 17:00:00. See
+[all differences](#differences-from-araddondateparse).
+
+This package passes 316 of araddon/dateparse's 321 parse test cases. The other
+five expect the wrong time, because upstream ignores the offset in strings such
+as `5:00pm UTC-05`.
 
 ```sh
 go get github.com/pouya1364/dateparse
@@ -118,6 +125,22 @@ Compared with its latest commit, `6b43995` from April 2021.
 - fractions of a second with more than 9 digits, which upstream cuts off
 - `ParseIn` with a nil location, which upstream treats as UTC
 
+**Upstream issues this package handles:**
+
+| Issue | Input | Result |
+|---|---|---|
+| [#99](https://github.com/araddon/dateparse/issues/99) | `20140601 10:11:12` | 2014-06-01 10:11:12 |
+| [#121](https://github.com/araddon/dateparse/issues/121) | `1573583039.370` | 2019-11-12 18:23:59.37 |
+| [#143](https://github.com/araddon/dateparse/issues/143) | `20140722105203.364` | 2014-07-22 10:52:03.364 |
+| [#150](https://github.com/araddon/dateparse/issues/150) | `Feb 8, 2009 12:57:51 am` | 2009-02-08 00:57:51 |
+| [#152](https://github.com/araddon/dateparse/issues/152) | `31-Oct-22` | 2022-10-31 00:00:00 |
+| [#155](https://github.com/araddon/dateparse/issues/155) | `13-02-2015` | 2015-02-13 00:00:00 |
+| [#157](https://github.com/araddon/dateparse/issues/157) | `Thu Jan 28 2021 15:28:21 GMT+0000 (Coordinated Universal Time)` | 2021-01-28 15:28:21 |
+| [#158](https://github.com/araddon/dateparse/issues/158) | `September 17, 2012 at 5:00pm UTC-05` | 2012-09-17 17:00:00 -05:00 |
+| [#166](https://github.com/araddon/dateparse/issues/166) | `01-02-2006 15:04:05` | 2006-01-02 15:04:05 |
+
+Each one is covered by a test. Results are in UTC unless an offset is shown.
+
 **Other changes:**
 
 - `ParseFormat` returns `Z07:00` for a trailing `Z`, which also formats times
@@ -133,6 +156,18 @@ upstream. It uses 6 allocations and 136 bytes, compared with 16 and 1,528.
 
 Not supported: Unix timestamps with fewer than 10 digits. An 8-digit number is
 read as `yyyymmdd`.
+
+## Other forks
+
+[itlightning/dateparse](https://github.com/itlightning/dateparse) is an actively
+maintained fork of the original code, with many community fixes, stricter
+validation and performance work. Look at it too if you want to stay close to the
+original parser.
+
+This package is a new implementation with the same API. One difference in
+behavior: a date that can only be day first, such as `31/03/2023`, parses here
+by default. In that fork it needs the `RetryAmbiguousDateWithSwap` option,
+according to its README.
 
 ## Credits
 
