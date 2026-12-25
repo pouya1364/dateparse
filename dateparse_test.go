@@ -26,6 +26,8 @@ func TestErrors(t *testing.T) {
 		// A bare "-15" after a date could be an hour or a UTC offset.
 		"2014-04-02-15", "2014-04-02-05", "04/02/2014-12", "2014-04-02-1530",
 		"2014-04-02 15PM", "5PM", "2014-04-02 10:00 +5",
+		"20140722105203.364Z9", "1573583039.", "1573583039.1234567890",
+		"16:14:43", "Dec", "4/2",
 	} {
 		if got, err := ParseAny(in); err == nil {
 			t.Errorf("ParseAny(%q) = %v, want error", in, got)
@@ -48,6 +50,8 @@ func TestParseFormat(t *testing.T) {
 		"06/May/2008:15:04:05 -0700":    "02/Jan/2006:15:04:05 -0700",
 		"14 May 2019 19:11:40.164":      "02 Jan 2006 15:04:05.000",
 		"171113 14:14:20":               "060102 15:04:05",
+		"20140601 10:11:12":             "20060102 15:04:05",
+		"20140722105203.364":            "20060102150405.000",
 		"oct 7, 1970":                   "Jan 2, 2006",
 		"sept. 7, 1970":                 "Jan. 2, 2006",
 		"May 05, 2015, 05:05:07":        "Jan 02, 2006, 15:04:05",
@@ -198,6 +202,15 @@ func TestIssues(t *testing.T) {
 		// No-break spaces, which some locale formatters put before AM/PM.
 		{"4/2/2014, 5:00:00\u202fPM", "2014-04-02 17:00:00 +0000 UTC"},
 		{"Apr\u00a02,\u00a02014", "2014-04-02 00:00:00 +0000 UTC"},
+		// Compact dates and fractional Unix seconds from logs.
+		{"20140601 10:11:12", "2014-06-01 10:11:12 +0000 UTC"},      // #99
+		{"20140722105203.364", "2014-07-22 10:52:03.364 +0000 UTC"}, // #143
+		{"1573583039.370", "2019-11-12 18:23:59.37 +0000 UTC"},      // #121
+		{"1573583039.123456789", "2019-11-12 18:23:59.123456789 +0000 UTC"},
+		// No year, as in syslog: year 0, like upstream and time.Parse.
+		{"Jan 20 21:17:01", "0000-01-20 21:17:01 +0000 UTC"}, // #79
+		{"Dec  4 10:19", "0000-12-04 10:19:00 +0000 UTC"},    // #100
+		{"Dec 4 5PM", "0000-12-04 17:00:00 +0000 UTC"},
 	} {
 		got, err := ParseAny(tc.in)
 		if err != nil {
@@ -218,8 +231,13 @@ func FuzzParseAny(f *testing.F) {
 		if _, err := ParseIn(in, time.UTC); err != nil {
 			return
 		}
-		if _, err := ParseFormat(in); err != nil && !isDigits(clean(in)) {
+		if _, err := ParseFormat(in); err != nil && !isUnix(clean(in)) {
 			t.Fatalf("ParseIn(%q) ok but ParseFormat: %v", in, err)
 		}
 	})
+}
+
+func isUnix(s string) bool {
+	_, ok := unixFraction(s)
+	return ok || isDigits(s)
 }

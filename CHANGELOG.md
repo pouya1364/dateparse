@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Compact dates before a time (`20140601 10:11:12`), compact timestamps with
+  fractional seconds (`20140722105203.364`) and Unix seconds with a fraction
+  (`1573583039.370`).
+- Dates with no year, such as syslog's `Jan 20 21:17:01`, parse in year 0,
+  like upstream and `time.Parse`. A numeric month and day such as `4/2` is
+  still an error.
+
 ## [0.3.0] - 2026-12-24
 
 ### Changed
