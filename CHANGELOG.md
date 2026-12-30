@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Times with no date, such as `16:14:43` and `5PM`, parse on January 1 of year
+  0, like `time.Parse`. They were errors before. Input that may not be a time of
+  day, such as `16:9`, `09:00-11:00` or `Mon 16:14`, is still an error.
+
 ## [0.6.0] - 2026-12-30
 
 ### Added

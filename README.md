@@ -55,7 +55,10 @@ layout, err := dateparse.ParseFormat("2013-02-01 00:00:00") // "2006-01-02 15:04
 | `ParseStrictIn(s, loc)` | `loc` |
 
 A date with no year, such as syslog's `Jan 20 21:17:01`, is in year 0, as
-with `time.Parse`.
+with `time.Parse`. A time with no date, such as `16:14:43` or `5PM`, is on
+January 1 of year 0. In a location such as `America/Denver`, a time that long
+ago has the local mean time offset (-06:59:56), so use `Clock()` to get the
+time of day.
 
 The parser works out a Go layout for the input and hands it to `time.Parse` or
 `time.ParseInLocation`. So zone abbreviations such as `MST` follow the time
@@ -116,6 +119,7 @@ Compared with its latest commit, `6b43995` from April 2021.
 - a compact date before a time: `20140601 10:11:12`
 - compact timestamps with fractional seconds: `20140722105203.364`
 - Unix seconds with a fraction: `1573583039.370`
+- a time with no date: `16:14:43`, `5:30 PM`
 - RabbitMQ log times: `8-Mar-2018::14:09:27`
 - Chinese and Japanese times: `2014年04月08日 19时17分22秒`
 - git's raw dates: `1112911993 -0700`
@@ -136,6 +140,7 @@ Compared with its latest commit, `6b43995` from April 2021.
 
 | Issue | Input | Result |
 |---|---|---|
+| [#77](https://github.com/araddon/dateparse/issues/77) | `16:14:43` | 0000-01-01 16:14:43 |
 | [#96](https://github.com/araddon/dateparse/issues/96) | `2019-10-21 23:56:20 -0700 UTC` | 2019-10-21 23:56:20 -07:00 |
 | [#99](https://github.com/araddon/dateparse/issues/99) | `20140601 10:11:12` | 2014-06-01 10:11:12 |
 | [#121](https://github.com/araddon/dateparse/issues/121) | `1573583039.370` | 2019-11-12 18:23:59.37 |
@@ -166,8 +171,9 @@ Each one is covered by a test. Results are in UTC unless an offset is shown.
 **Speed:** parsing five typical dates takes 2.1 µs, compared with 1.3 µs
 upstream. It uses 6 allocations and 136 bytes, compared with 16 and 1,528.
 
-Not supported: Unix timestamps with fewer than 10 digits. An 8-digit number is
-read as `yyyymmdd`.
+Not supported: times with no date that may be something else, such as the ratio
+`16:9` or the range `09:00-11:00`, and Unix timestamps with fewer than 10
+digits. An 8-digit number is read as `yyyymmdd`.
 
 ## Other forks
 
