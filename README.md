@@ -101,6 +101,7 @@ Compared with its latest commit, `6b43995` from April 2021.
 | `2014-04-02 05:30:15 PM -0500` | 17:30:05 UTC | 17:30:15 -05:00 |
 | `2014-04-02 10:00:00 UTC+5` | 10:00:05 UTC | 10:00:00 +05:00 |
 | `2014-04-02 10:00:00 UTC-05` | 10:00:00 UTC | 10:00:00 -05:00 |
+| `2019-10-21 23:56:20 -0700 UTC` | 23:56:20 UTC | 23:56:20 -07:00 |
 | `Miami, Florida` | 0000-01-01 00:00:00 UTC | error |
 
 **Upstream returns an error, this package parses:**
@@ -112,6 +113,9 @@ Compared with its latest commit, `6b43995` from April 2021.
 - a compact date before a time: `20140601 10:11:12`
 - compact timestamps with fractional seconds: `20140722105203.364`
 - Unix seconds with a fraction: `1573583039.370`
+- RabbitMQ log times: `8-Mar-2018::14:09:27`
+- Chinese and Japanese times: `2014年04月08日 19时17分22秒`
+- git's raw dates: `1112911993 -0700`
 - leading and trailing spaces, and no-break spaces
 - `ParseStrict` with a month name, such as `31-Oct-22`
 
@@ -129,8 +133,11 @@ Compared with its latest commit, `6b43995` from April 2021.
 
 | Issue | Input | Result |
 |---|---|---|
+| [#96](https://github.com/araddon/dateparse/issues/96) | `2019-10-21 23:56:20 -0700 UTC` | 2019-10-21 23:56:20 -07:00 |
 | [#99](https://github.com/araddon/dateparse/issues/99) | `20140601 10:11:12` | 2014-06-01 10:11:12 |
 | [#121](https://github.com/araddon/dateparse/issues/121) | `1573583039.370` | 2019-11-12 18:23:59.37 |
+| [#129](https://github.com/araddon/dateparse/issues/129) | `15.07.2021 05:37:00` | 2021-07-15 05:37:00 |
+| [#141](https://github.com/araddon/dateparse/issues/141) | `2013 May 02 11:37:55` | 2013-05-02 11:37:55 |
 | [#143](https://github.com/araddon/dateparse/issues/143) | `20140722105203.364` | 2014-07-22 10:52:03.364 |
 | [#150](https://github.com/araddon/dateparse/issues/150) | `Feb 8, 2009 12:57:51 am` | 2009-02-08 00:57:51 |
 | [#152](https://github.com/araddon/dateparse/issues/152) | `31-Oct-22` | 2022-10-31 00:00:00 |

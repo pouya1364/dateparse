@@ -110,7 +110,7 @@ func ParseStrict(datestr string, opts ...ParserOption) (time.Time, error) {
 // unless the format has parts that Go layouts cannot express. Those are
 // normalized before parsing, so time.Parse rejects the original string: day
 // ordinals ("17th"), "Sept" and "Thurs", one-digit offsets ("UTC+5"),
-// a lowercase "z", mixed-case "Pm", a colon before fractional seconds,
+// a lowercase "z" or "utc", mixed-case "Pm", a colon before fractional seconds,
 // comments in parentheses and surrounding space. Use ParseAny for these.
 func ParseFormat(datestr string, opts ...ParserOption) (string, error) {
 	r, err := analyze(datestr, newOptions(opts))
@@ -205,6 +205,21 @@ func unixFraction(s string) (result, bool) {
 	sec, _ := strconv.ParseInt(s[:10], 10, 64)
 	ns, _ := strconv.ParseInt((s[11:] + "00000000")[:9], 10, 64)
 	return result{unix: true, unixTime: time.Unix(sec, ns)}, true
+}
+
+// unixWithOffset parses a Unix timestamp followed by a UTC offset, git's raw
+// date format, such as "1112911993 -0700". The offset does not change the
+// instant.
+func unixWithOffset(s string) (result, bool) {
+	i := len(s) - len(" -0700")
+	if i < 0 || s[i] != ' ' || !isDigits(s[:i]) {
+		return result{}, false
+	}
+	if _, err := time.Parse("-0700", s[i+1:]); err != nil {
+		return result{}, false
+	}
+	r, err := digitsOnly(s[:i])
+	return r, err == nil && r.unix
 }
 
 func isDigits(s string) bool {
