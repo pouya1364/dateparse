@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-30
+
 ### Fixed
 
 - `2019-10-21 23:56:20 -0700 UTC` and `23:56:20 UTC -0700` were read as UTC,
@@ -62,7 +64,8 @@ All notable changes to this project are documented here. The format follows
 - The 321 parse cases from araddon/dateparse as a compatibility test suite,
   regression tests for its open issues, and a fuzz test.
 
-[Unreleased]: https://github.com/pouya1364/dateparse/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/pouya1364/dateparse/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/pouya1364/dateparse/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/pouya1364/dateparse/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/pouya1364/dateparse/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/pouya1364/dateparse/compare/v0.1.0...v0.2.0
