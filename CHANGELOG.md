@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `ParseStrictIn`, which is `ParseStrict` for strings read in a given location.
+
 ## [0.5.0] - 2026-12-30
 
 ### Fixed

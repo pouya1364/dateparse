@@ -40,6 +40,7 @@ t, err = dateparse.ParseAny("04/02/2014", dateparse.PreferMonthFirst(false))
 
 // Or refuse to guess:
 _, err = dateparse.ParseStrict("04/02/2014") // errors.Is(err, dateparse.ErrAmbiguousMMDD)
+t, err = dateparse.ParseStrictIn("2013-02-01 00:00:00", denver) // 07:00 UTC
 
 // Get a Go layout you can reuse with time.Parse:
 layout, err := dateparse.ParseFormat("2013-02-01 00:00:00") // "2006-01-02 15:04:05"
@@ -50,6 +51,8 @@ layout, err := dateparse.ParseFormat("2013-02-01 00:00:00") // "2006-01-02 15:04
 | `ParseAny` | UTC |
 | `ParseIn(s, loc)` | `loc` |
 | `ParseLocal` | `time.Local` |
+| `ParseStrict` | UTC |
+| `ParseStrictIn(s, loc)` | `loc` |
 
 A date with no year, such as syslog's `Jan 20 21:17:01`, is in year 0, as
 with `time.Parse`.
@@ -150,6 +153,8 @@ Each one is covered by a test. Results are in UTC unless an offset is shown.
 
 **Other changes:**
 
+- `ParseStrictIn` is new: strict parsing in a location
+  ([#114](https://github.com/araddon/dateparse/issues/114)).
 - `ParseFormat` returns `Z07:00` for a trailing `Z`, which also formats times
   outside UTC correctly. It returns an error for Unix timestamps, which have no
   layout.
