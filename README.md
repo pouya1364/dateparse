@@ -86,7 +86,7 @@ araddon/dateparse, add a `replace` to your main module's `go.mod` and run
 `go mod tidy`:
 
 ```
-replace github.com/araddon/dateparse => github.com/pouya1364/dateparse v0.6.0
+replace github.com/araddon/dateparse => github.com/pouya1364/dateparse v0.7.0
 ```
 
 The `replace` applies to the whole build, so every dependency that imports
