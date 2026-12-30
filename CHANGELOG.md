@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `2019-10-21 23:56:20 -0700 UTC` and `23:56:20 UTC -0700` were read as UTC,
+  ignoring the offset. The offset now wins.
+
+### Added
+
+- RabbitMQ log times (`8-Mar-2018::14:09:27`), Chinese and Japanese times
+  (`19时17分22秒`), git's raw dates (`1112911993 -0700`), and lowercase `utc`
+  and `gmt`.
+
 ## [0.4.0] - 2026-12-25
 
 ### Added

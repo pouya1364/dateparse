@@ -23,7 +23,7 @@ type token struct {
 }
 
 // tokenize appends the tokens of s to toks. It splits s into digit runs, letter runs, space runs and single
-// separator characters. The CJK date markers 年, 月 and 日 are separators.
+// separator characters. The CJK date and time markers, such as 年 and 时, are separators.
 func tokenize(toks []token, s string) []token {
 	for i := 0; i < len(s); {
 		r, size := utf8.DecodeRuneInString(s[i:])
@@ -73,7 +73,7 @@ func isAMPMWithZone(w string) bool {
 	return z == "Z" || z == "z" || z == "UTC" || z == "GMT"
 }
 
-func isCJKMarker(r rune) bool { return r == '年' || r == '月' || r == '日' }
+func isCJKMarker(r rune) bool { return strings.ContainsRune("年月日时時分秒", r) }
 
 var monthNames = []string{
 	"january", "february", "march", "april", "may", "june",
@@ -168,6 +168,7 @@ type analyzer struct {
 
 	year, month, day, clock, ampm, offset, zone bool
 	ambiguous                                   bool
+	offsetNotUTC                                bool // the offset is not zero
 }
 
 // analyzers reuses the buffers of finished analyzers.
@@ -198,6 +199,9 @@ func analyze(datestr string, opts options) (result, error) {
 		return digitsOnly(s)
 	}
 	if r, ok := unixFraction(s); ok {
+		return r, nil
+	}
+	if r, ok := unixWithOffset(s); ok {
 		return r, nil
 	}
 	a := analyzers.Get().(*analyzer)
@@ -242,6 +246,10 @@ func (a *analyzer) step() error {
 
 func (a *analyzer) word() error {
 	w := a.toks[a.i].s
+	if equalFold(w, "utc") || equalFold(w, "gmt") {
+		w = strings.ToUpper(w)
+		a.toks[a.i].s = w
+	}
 	if !a.month {
 		if l, v, ok := month(w); ok {
 			if ok, err := a.dateGroup(); ok || err != nil {
@@ -281,10 +289,10 @@ func (a *analyzer) word() error {
 		}
 		a.i++
 		return nil
-	case (w == "GMT" || w == "UTC") && a.followedByOffset():
-		// time.Parse prefers a zone name over an offset and reads "GMT+0"
-		// as one name, so match these as literal text and let the offset
-		// that follows set the zone.
+	case (w == "GMT" || w == "UTC") && !a.zone && (a.followedByOffset() || a.offsetNotUTC):
+		// time.Parse prefers the zone name UTC over an offset and reads
+		// "GMT+0" as one name, so match these as literal text and let the
+		// offset set the zone.
 		a.zone = true
 		a.emit(w, w)
 		a.i++
@@ -300,6 +308,9 @@ func (a *analyzer) word() error {
 
 func (a *analyzer) followedByOffset() bool {
 	n, ok := a.peek(1)
+	if ok && n.kind == tSpace {
+		n, ok = a.peek(2)
+	}
 	return ok && (n.s == "+" || n.s == "-")
 }
 
@@ -331,8 +342,13 @@ func (a *analyzer) separator() error {
 		}
 	case ":":
 		// "06/May/2008:08:11:17", the colon between date and time in web
-		// server logs.
+		// server logs, or two of them in RabbitMQ's.
 		if a.day && a.year && !a.clock {
+			if n, ok := a.peek(2); ok && n.kind == tNum && a.toks[a.i+1].s == ":" {
+				a.emit("::", "::")
+				a.i += 2
+				return nil
+			}
 			if n, ok := a.peek(1); ok && n.kind == tNum {
 				a.emit(s, s)
 				a.i++
@@ -382,6 +398,7 @@ func (a *analyzer) offsetOrIgnore() error {
 	}
 	if !a.offset {
 		a.offset = true
+		a.offsetNotUTC = strings.Trim(value, "+-:0") != ""
 		a.emit(layout, value)
 	} else if !a.zone {
 		a.zone = true // dropped, see above
@@ -588,8 +605,9 @@ func padLayout(n, short, long string) string {
 	return long
 }
 
-// cjk reads a date written with the markers 年 (year), 月 (month) and
-// 日 (day), as in 2014年04月08日.
+// cjk reads a date or time written with the markers 年 (year), 月 (month),
+// 日 (day), 时 or 時 (hour), 分 (minute) and 秒 (second), as in
+// 2014年04月08日 19时17分22秒.
 func (a *analyzer) cjk() error {
 	n, marker := a.toks[a.i].s, a.toks[a.i+1].s
 	switch {
@@ -602,11 +620,27 @@ func (a *analyzer) cjk() error {
 	case marker == "日" && !a.day && len(n) <= 2:
 		a.day = true
 		a.emit(dayLayout(n)+marker, n+marker)
+	case (marker == "时" || marker == "時") && !a.clock && len(n) <= 2:
+		a.clock = true
+		a.emit("15"+marker, n+marker)
+		a.cjkPart("分", "4", "04")
+		a.cjkPart("秒", "5", "05")
 	default:
 		return a.errorf("unexpected %q", n+marker)
 	}
 	a.i += 2
 	return nil
+}
+
+// cjkPart reads the number and marker after the pair at a.i, if they are the
+// given part of a time, such as 17分.
+func (a *analyzer) cjkPart(marker, short, long string) {
+	n, _ := a.peek(2)
+	m, _ := a.peek(3)
+	if n.kind == tNum && len(n.s) <= 2 && m.s == marker {
+		a.emit(padLayout(n.s, short, long)+marker, n.s+marker)
+		a.i += 2
+	}
 }
 
 // dateGroup reads a date written as two or three parts joined by one
