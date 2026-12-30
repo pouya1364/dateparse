@@ -169,6 +169,8 @@ type analyzer struct {
 	year, month, day, clock, ampm, offset, zone bool
 	ambiguous                                   bool
 	offsetNotUTC                                bool // the offset is not zero
+	seconds                                     bool
+	needsDate                                   bool // the time is unclear without a date
 }
 
 // analyzers reuses the buffers of finished analyzers.
@@ -212,7 +214,12 @@ func analyze(datestr string, opts options) (result, error) {
 			return result{}, fmt.Errorf("%w in %q", err, datestr)
 		}
 	}
+	timeOnly := a.clock && !a.year && !a.month && !a.day
 	switch {
+	case timeOnly && a.needsDate:
+		return result{}, fmt.Errorf("dateparse: no date in %q", datestr)
+	case timeOnly:
+		// Like time.Parse, "16:14:43" is on January 1 of year 0.
 	case !a.year && !(a.month && a.day):
 		// Like upstream and time.Parse, "Jan 20 21:17:01" is in year 0.
 		return result{}, fmt.Errorf("dateparse: no year in %q", datestr)
@@ -262,6 +269,7 @@ func (a *analyzer) word() error {
 		}
 	}
 	if l, v, ok := weekday(w); ok && !a.year && !a.day {
+		a.needsDate = true // "Mon 16:14" is not on January 1
 		a.emit(l, v)
 		a.i++
 		return nil
@@ -395,6 +403,9 @@ func (a *analyzer) offsetOrIgnore() error {
 	if !a.clock && sign == "-" && prev.kind == tNum && consumed == 2 {
 		// In "2014-04-02-15" the 15 could as well be the hour.
 		return a.errorf("ambiguous %q after a date", sign+n.s)
+	}
+	if sign == "-" && !a.seconds && !a.zone {
+		a.needsDate = true // "09:00-11:00" is a range
 	}
 	if !a.offset {
 		a.offset = true
@@ -559,6 +570,10 @@ func (a *analyzer) timeOfDay() error {
 		return a.errorf("bad time")
 	}
 	a.clock = true
+	a.seconds = len(parts) >= 3
+	if len(parts[1]) == 1 || a.seconds && len(parts[2]) == 1 || fracSep == ":" {
+		a.needsDate = true // "16:9" is a ratio, "10:20:30:12" a video timecode
+	}
 	hourLayout := "15"
 	if a.hasAMPMAhead(j + 1) {
 		hourLayout = "3"

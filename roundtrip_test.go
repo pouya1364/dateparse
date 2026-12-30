@@ -2,6 +2,7 @@ package dateparse
 
 import (
 	"math/rand"
+	"strings"
 	"testing"
 	"time"
 )
@@ -19,6 +20,11 @@ func roundTripLayouts() []string {
 					out = append(out, d+tm+z)
 				}
 			}
+		}
+	}
+	for _, tm := range times[1:] {
+		for _, z := range zones {
+			out = append(out, strings.TrimSpace(tm)+z)
 		}
 	}
 	return out
