@@ -97,6 +97,26 @@ func TestParseStrict(t *testing.T) {
 	}
 }
 
+func TestParseStrictIn(t *testing.T) {
+	denver := mustLoad(t, "America/Denver")
+	if _, err := ParseStrictIn("04/02/2014 04:08:09", denver); !errors.Is(err, ErrAmbiguousMMDD) {
+		t.Errorf("err = %v, want ErrAmbiguousMMDD", err)
+	}
+	for _, tc := range []struct{ in, want string }{
+		{"2013-02-01 00:00:00", "2013-02-01 07:00:00 +0000 UTC"},
+		{"13/07/2014 00:00:00", "2014-07-13 06:00:00 +0000 UTC"},
+		{"2013-02-01 00:00:00 +0100", "2013-01-31 23:00:00 +0000 UTC"},
+	} {
+		got, err := ParseStrictIn(tc.in, denver)
+		if s := got.UTC().String(); err != nil || s != tc.want {
+			t.Errorf("ParseStrictIn(%q) = %s, %v; want %s", tc.in, s, err, tc.want)
+		}
+	}
+	if _, err := ParseStrictIn("2014-01-02", nil); err == nil {
+		t.Error("ParseStrictIn with nil location: want error")
+	}
+}
+
 func TestInLocation(t *testing.T) {
 	denver := mustLoad(t, "America/Denver")
 	defer func() { time.Local = time.UTC }()

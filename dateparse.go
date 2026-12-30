@@ -18,8 +18,9 @@ import (
 	"time"
 )
 
-// ErrAmbiguousMMDD is returned by ParseStrict when the input has a numeric
-// date such as 04/02/2014, where the month and day could be either way round.
+// ErrAmbiguousMMDD is returned by ParseStrict and ParseStrictIn when the input
+// has a numeric date such as 04/02/2014, where the month and day could be
+// either way round.
 var ErrAmbiguousMMDD = errors.New("dateparse: ambiguous date, month and day order cannot be determined")
 
 // ParserOption configures how ambiguous input is parsed.
@@ -93,6 +94,20 @@ func MustParse(datestr string, opts ...ParserOption) time.Time {
 // ParseStrict is like ParseAny but returns ErrAmbiguousMMDD instead of
 // guessing the order of month and day in a numeric date such as 04/02/2014.
 func ParseStrict(datestr string, opts ...ParserOption) (time.Time, error) {
+	return parseStrict(datestr, nil, opts)
+}
+
+// ParseStrictIn is like ParseIn but returns ErrAmbiguousMMDD instead of
+// guessing, as ParseStrict does. Use time.Local as loc for a strict
+// ParseLocal.
+func ParseStrictIn(datestr string, loc *time.Location, opts ...ParserOption) (time.Time, error) {
+	if loc == nil {
+		return time.Time{}, errors.New("dateparse: nil location")
+	}
+	return parseStrict(datestr, loc, opts)
+}
+
+func parseStrict(datestr string, loc *time.Location, opts []ParserOption) (time.Time, error) {
 	r, err := analyze(datestr, newOptions(opts))
 	if err != nil {
 		return time.Time{}, err
@@ -100,7 +115,7 @@ func ParseStrict(datestr string, opts ...ParserOption) (time.Time, error) {
 	if r.ambiguous {
 		return time.Time{}, ErrAmbiguousMMDD
 	}
-	return r.parse(nil)
+	return r.parse(loc)
 }
 
 // ParseFormat returns a Go time layout for datestr. Unix timestamps have no
